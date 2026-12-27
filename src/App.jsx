@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import logoUrl from "../THB Logo.png";
+import { isSupabaseConfigured, submitBookingRequest, supabase } from "./lib/supabase";
 
 const places = [
   {
@@ -67,6 +68,7 @@ const heroSlides = [
 
 const hotelPages = {
   "archie-regency": {
+    slug: "archie-regency",
     name: "Hotel Archie Regency",
     location: "Ranchi, Jharkhand",
     variant: "central",
@@ -78,6 +80,7 @@ const hotelPages = {
     ],
   },
   "golden-leaf": {
+    slug: "golden-leaf",
     name: "Hotel Golden Leaf",
     location: "Ranchi, Jharkhand",
     variant: "skyline",
@@ -98,6 +101,13 @@ function BrandMark() {
   );
 }
 
+function getTodayDate() {
+  const date = new Date();
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
+}
+
 function PropertyArtwork({ variant }) {
   return (
     <div className={`property-art ${variant}`} aria-hidden="true">
@@ -113,26 +123,46 @@ function PropertyArtwork({ variant }) {
 
 function HotelDetailsPage({ hotel }) {
   const [bookingMessage, setBookingMessage] = useState("");
-  const [bookingEmail, setBookingEmail] = useState("");
+  const [bookingError, setBookingError] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     document.title = `${hotel.name} | THB Group of Hotels`;
   }, [hotel.name]);
 
-  const prepareRoomRequest = (event) => {
+  const submitRoomRequest = async (event) => {
     event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    const checkIn = String(formData.get("checkIn"));
-    const checkOut = String(formData.get("checkOut"));
-    const rooms = String(formData.get("rooms"));
-    const guests = String(formData.get("guests"));
-    const subject = encodeURIComponent(`Room request - ${hotel.name}`);
-    const body = encodeURIComponent(
-      `Hello, I would like to request a room at ${hotel.name} in ${hotel.location}.\n\nCheck-in: ${checkIn}\nCheck-out: ${checkOut}\nRooms: ${rooms}\nGuests: ${guests}\n\nPlease confirm availability.`,
-    );
-
-    setBookingEmail(`mailto:info@thbgroupofhotel.com?subject=${subject}&body=${body}`);
-    setBookingMessage("Open the email request to send your details. Your rooms are not confirmed until the hotel replies.");
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    setBookingError(false);
+    setBookingMessage("");
+    setSubmitting(true);
+    try {
+      const result = await submitBookingRequest({
+        bookingType: "room",
+        propertySlug: hotel.slug,
+        guestName: String(formData.get("guestName")),
+        guestEmail: String(formData.get("guestEmail")),
+        guestPhone: String(formData.get("guestPhone")),
+        checkIn: String(formData.get("checkIn")),
+        checkOut: String(formData.get("checkOut")),
+        rooms: Number(formData.get("rooms")),
+        guests: Number(formData.get("guests")),
+      });
+      setBookingMessage(
+        result.notificationSent
+          ? `Request ${result.bookingId} was received. The hotel will contact you to confirm availability; this is not a confirmed booking.`
+          : result.propertyNotified
+          ? `Request ${result.bookingId} was sent to the hotel, but we couldn't email you a receipt. The hotel will contact you to confirm availability; this is not a confirmed booking.`
+          : `Request ${result.bookingId} was saved, but the hotel could not be notified. Please contact the hotel to follow up; this is not a confirmed booking.`,
+      );
+      form.reset();
+    } catch (error) {
+      setBookingError(true);
+      setBookingMessage(error.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -184,14 +214,26 @@ function HotelDetailsPage({ hotel }) {
             <h2 id="room-booking-heading">Book rooms at {hotel.name}</h2>
             <p>Choose your dates and party size to prepare a room request.</p>
           </div>
-          <form className="room-booking-form" onSubmit={prepareRoomRequest}>
+          <form className="room-booking-form" onSubmit={submitRoomRequest}>
+            <label>
+              <span>Your name</span>
+              <input type="text" name="guestName" autoComplete="name" minLength="2" maxLength="100" required />
+            </label>
+            <label>
+              <span>Email address</span>
+              <input type="email" name="guestEmail" autoComplete="email" maxLength="254" required />
+            </label>
+            <label>
+              <span>Phone number</span>
+              <input type="tel" name="guestPhone" autoComplete="tel" minLength="7" maxLength="25" required />
+            </label>
             <label>
               <span>Check in</span>
-              <input type="date" name="checkIn" required />
+              <input type="date" name="checkIn" min={getTodayDate()} required />
             </label>
             <label>
               <span>Check out</span>
-              <input type="date" name="checkOut" required />
+              <input type="date" name="checkOut" min={getTodayDate()} required />
             </label>
             <label>
               <span>Rooms</span>
@@ -199,7 +241,7 @@ function HotelDetailsPage({ hotel }) {
                 <option value="1">1 room</option>
                 <option value="2">2 rooms</option>
                 <option value="3">3 rooms</option>
-                <option value="4+">4+ rooms</option>
+                <option value="4">4+ rooms</option>
               </select>
             </label>
             <label>
@@ -208,16 +250,15 @@ function HotelDetailsPage({ hotel }) {
                 <option value="1">1 guest</option>
                 <option value="2">2 guests</option>
                 <option value="3">3 guests</option>
-                <option value="4+">4+ guests</option>
+                <option value="4">4+ guests</option>
               </select>
             </label>
-            <button className="button button-gold" type="submit">
-              Prepare room request <i className="bi bi-arrow-right" />
+            <button className="button button-gold" type="submit" disabled={submitting}>
+              {submitting ? "Sending request…" : "Send room request"} <i className="bi bi-arrow-right" />
             </button>
             {bookingMessage && (
-              <div className="room-booking-response" role="status">
+              <div className={`room-booking-response${bookingError ? " booking-error" : ""}`} role="status" aria-live="polite">
                 <p>{bookingMessage}</p>
-                <a className="text-link" href={bookingEmail}>Open email request <i className="bi bi-envelope" /></a>
               </div>
             )}
           </form>
@@ -235,25 +276,45 @@ function HotelDetailsPage({ hotel }) {
 
 function RestaurantDetailsPage() {
   const [bookingMessage, setBookingMessage] = useState("");
-  const [bookingEmail, setBookingEmail] = useState("");
+  const [bookingError, setBookingError] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     document.title = "The Hungry Bird | THB Group of Hotels";
   }, []);
 
-  const prepareBookingRequest = (event) => {
+  const submitTableRequest = async (event) => {
     event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    const date = String(formData.get("date"));
-    const time = String(formData.get("time"));
-    const individuals = String(formData.get("individuals"));
-    const subject = encodeURIComponent("Table request - The Hungry Bird");
-    const body = encodeURIComponent(
-      `Hello, I would like to request a table at The Hungry Bird in Ranchi.\n\nDate: ${date}\nTime: ${time}\nNumber of individuals: ${individuals}\n\nPlease confirm availability.`,
-    );
-
-    setBookingEmail(`mailto:info@thbgroupofhotel.com?subject=${subject}&body=${body}`);
-    setBookingMessage("Open the email request to send your details. Your table is not confirmed until the restaurant replies.");
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    setBookingError(false);
+    setBookingMessage("");
+    setSubmitting(true);
+    try {
+      const result = await submitBookingRequest({
+        bookingType: "table",
+        propertySlug: "the-hungry-bird",
+        guestName: String(formData.get("guestName")),
+        guestEmail: String(formData.get("guestEmail")),
+        guestPhone: String(formData.get("guestPhone")),
+        bookingDate: String(formData.get("bookingDate")),
+        bookingTime: String(formData.get("bookingTime")),
+        guests: Number(formData.get("guests")),
+      });
+      setBookingMessage(
+        result.notificationSent
+          ? `Request ${result.bookingId} was received. The restaurant will contact you to confirm; this is not a confirmed reservation.`
+          : result.propertyNotified
+          ? `Request ${result.bookingId} was sent to the restaurant, but we couldn't email you a receipt. The restaurant will contact you to confirm; this is not a confirmed reservation.`
+          : `Request ${result.bookingId} was saved, but the restaurant could not be notified. Please contact the restaurant to follow up; this is not a confirmed reservation.`,
+      );
+      form.reset();
+    } catch (error) {
+      setBookingError(true);
+      setBookingMessage(error.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -318,32 +379,43 @@ function RestaurantDetailsPage() {
               <h2>Let’s get a table ready.</h2>
               <p>Choose a date, time, and party size to prepare a table request for The Hungry Bird.</p>
             </div>
-            <form className="restaurant-booking-form" onSubmit={prepareBookingRequest}>
+            <form className="restaurant-booking-form" onSubmit={submitTableRequest}>
+              <label>
+                <span>Your name</span>
+                <input type="text" name="guestName" autoComplete="name" minLength="2" maxLength="100" required />
+              </label>
+              <label>
+                <span>Email address</span>
+                <input type="email" name="guestEmail" autoComplete="email" maxLength="254" required />
+              </label>
+              <label>
+                <span>Phone number</span>
+                <input type="tel" name="guestPhone" autoComplete="tel" minLength="7" maxLength="25" required />
+              </label>
               <label>
                 <span>Date</span>
-                <input type="date" name="date" required />
+                <input type="date" name="bookingDate" min={getTodayDate()} required />
               </label>
               <label>
                 <span>Time</span>
-                <input type="time" name="time" required />
+                <input type="time" name="bookingTime" required />
               </label>
               <label>
                 <span>Number of individuals</span>
-                <select name="individuals" defaultValue="2" required>
+                <select name="guests" defaultValue="2" required>
                   <option value="1">1 individual</option>
                   <option value="2">2 individuals</option>
                   <option value="3">3 individuals</option>
                   <option value="4">4 individuals</option>
-                  <option value="5+">5+ individuals</option>
+                  <option value="5">5+ individuals</option>
                 </select>
               </label>
-              <button className="button button-gold" type="submit">
-                Prepare request <i className="bi bi-arrow-right" />
+              <button className="button button-gold" type="submit" disabled={submitting}>
+                {submitting ? "Sending request…" : "Send table request"} <i className="bi bi-arrow-right" />
               </button>
               {bookingMessage && (
-                <div className="booking-response" role="status">
+                <div className={`booking-response${bookingError ? " booking-error" : ""}`} role="status" aria-live="polite">
                   <p>{bookingMessage}</p>
-                  <a className="text-link text-link-light" href={bookingEmail}>Open email request <i className="bi bi-envelope" /></a>
                 </div>
               )}
             </form>
@@ -356,6 +428,271 @@ function RestaurantDetailsPage() {
           <a href="/#discover">Back to hotels and dining <i className="bi bi-arrow-right" /></a>
         </div>
       </footer>
+    </div>
+  );
+}
+
+const requestStatuses = ["pending", "contacted", "confirmed", "declined"];
+
+function AdminDashboard() {
+  const [session, setSession] = useState(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [requests, setRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loginError, setLoginError] = useState("");
+  const [requestError, setRequestError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [updatingId, setUpdatingId] = useState("");
+  const isAdmin = session?.user?.app_metadata?.role === "admin";
+
+  useEffect(() => {
+    document.title = "Booking requests | THB Group of Hotels";
+    if (!supabase) {
+      setLoading(false);
+      return undefined;
+    }
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) setLoginError(`Could not restore admin session: ${error.message}`);
+      setSession(data?.session ?? null);
+      setLoading(false);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setLoginError("");
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!supabase || !isAdmin) return undefined;
+    let active = true;
+    setRequestError("");
+    supabase
+      .from("booking_requests")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setRequestError(`Could not load booking requests: ${error.message}`);
+          return;
+        }
+        setRequests(data ?? []);
+      });
+    return () => { active = false; };
+  }, [isAdmin]);
+
+  const signIn = async (event) => {
+    event.preventDefault();
+    if (!supabase) return;
+    setLoginError("");
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) {
+      setLoginError(`Sign-in failed: ${error.message}`);
+      return;
+    }
+    if (data.user?.app_metadata?.role !== "admin") {
+      await supabase.auth.signOut();
+      setLoginError("This account does not have administrator access.");
+    }
+  };
+
+  const signOut = async () => {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut();
+    if (error) setLoginError(`Could not sign out: ${error.message}`);
+  };
+
+  const updateStatus = async (requestId, status) => {
+    if (!supabase || !requestStatuses.includes(status)) return;
+    setUpdatingId(requestId);
+    setRequestError("");
+    setNotice("");
+    const { data, error } = await supabase
+      .from("booking_requests")
+      .update({ status })
+      .eq("id", requestId)
+      .select("*")
+      .single();
+    if (error) {
+      setRequestError(`Could not update request status: ${error.message}`);
+    } else {
+      setRequests((current) => current.map((request) => request.id === requestId ? data : request));
+      setNotice("Request status updated.");
+    }
+    setUpdatingId("");
+  };
+
+  const renderRequests = (items) => (
+    <div className="bookings-table-wrap">
+      {items.length ? (
+        <table className="bookings-table">
+          <thead>
+            <tr>
+              <th>Request</th>
+              <th>Guest contact</th>
+              <th>Details</th>
+              <th>Submitted</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((request) => {
+              const isRoom = request.booking_type === "room";
+              const propertyName = request.property_slug === "archie-regency"
+                ? "Hotel Archie Regency"
+                : request.property_slug === "golden-leaf"
+                ? "Hotel Golden Leaf"
+                : "The Hungry Bird";
+              const details = isRoom
+                ? `${request.check_in} → ${request.check_out} · ${request.rooms} room(s), ${request.guests} guest(s)`
+                : `${request.booking_date} at ${request.booking_time} · ${request.guests} guest(s)`;
+              return (
+                <tr key={request.id}>
+                  <td>
+                    <strong>{isRoom ? "Room request" : "Table request"}</strong>
+                    <small>{propertyName}</small>
+                    <small>{request.id}</small>
+                  </td>
+                  <td>
+                    <strong>{request.guest_name}</strong>
+                    <a href={`mailto:${encodeURIComponent(request.guest_email)}`}>{request.guest_email}</a>
+                    <a href={`tel:${encodeURIComponent(request.guest_phone)}`}>{request.guest_phone}</a>
+                  </td>
+                  <td>{details}</td>
+                  <td>{new Date(request.created_at).toLocaleString()}</td>
+                  <td>
+                    <select
+                      aria-label={`Status for request ${request.id}`}
+                      value={request.status}
+                      disabled={updatingId === request.id}
+                      onChange={(event) => updateStatus(request.id, event.target.value)}
+                    >
+                      {requestStatuses.map((status) => (
+                        <option value={status} key={status}>{status[0].toUpperCase() + status.slice(1)}</option>
+                      ))}
+                    </select>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : (
+        <p className="admin-empty-state">No booking requests have been submitted yet.</p>
+      )}
+    </div>
+  );
+
+  if (loading) {
+    return <main className="admin-login-page"><p role="status">Loading admin access…</p></main>;
+  }
+
+  if (!isSupabaseConfigured) {
+    return (
+      <div className="admin-page">
+        <aside className="admin-sidebar">
+          <a className="admin-brand" href="/" aria-label="THB website home"><span>THB</span><small>HOTELS</small></a>
+          <nav className="admin-nav" aria-label="Admin navigation">
+            <a className="active" href="#requests"><i className="bi bi-calendar3" /><span>Booking requests</span></a>
+          </nav>
+          <div className="admin-profile">
+            <span className="admin-avatar"><i className="bi bi-cloud-slash" /></span>
+            <div><strong>Backend offline</strong><small>Setup required</small></div>
+          </div>
+        </aside>
+        <main className="admin-main">
+          <header className="admin-header">
+            <div><p>THB GROUP OF HOTELS</p><h1>Booking requests</h1></div>
+            <div className="admin-header-actions">
+              <span className="admin-connection-status"><i /> Backend not connected</span>
+              <a className="admin-view-site" href="/">View website <i className="bi bi-arrow-up-right" /></a>
+            </div>
+          </header>
+          <div className="admin-content" id="requests">
+            <section className="admin-stat-grid" aria-label="Request summary">
+              <article className="admin-stat-card"><div className="admin-stat-icon blue"><i className="bi bi-calendar-check" /></div><div><p>Total requests</p><div className="admin-stat-value"><strong>—</strong></div></div></article>
+              <article className="admin-stat-card"><div className="admin-stat-icon gold"><i className="bi bi-hourglass-split" /></div><div><p>Awaiting review</p><div className="admin-stat-value"><strong>—</strong></div></div></article>
+            </section>
+            <section className="admin-card bookings-card">
+              <div className="admin-card-heading">
+                <div><p>GUEST ENQUIRIES</p><h2>Recent booking requests</h2></div>
+              </div>
+              <p className="admin-setup-banner" role="status">
+                <strong>Backend setup required.</strong> Connect Supabase to receive and manage real requests. See the “Configure the booking backend” section in the README.
+              </p>
+              <p className="admin-empty-state">Booking requests will appear here after the backend is configured.</p>
+              <p className="admin-disclaimer">Requests are not confirmed reservations. The property must check availability and contact the guest.</p>
+            </section>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <main className="admin-login-page">
+        <form className="admin-login-card" onSubmit={signIn}>
+          <BrandMark />
+          <p className="eyebrow">THB GROUP OF HOTELS</p>
+          <h1>Admin sign in</h1>
+          <label>
+            <span>Email address</span>
+            <input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required />
+          </label>
+          <label>
+            <span>Password</span>
+            <input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+          </label>
+          {loginError && <p className="booking-error" role="alert">{loginError}</p>}
+          <button className="button button-gold" type="submit">Sign in</button>
+          <a className="text-link" href="/">Back to website</a>
+        </form>
+      </main>
+    );
+  }
+
+  const pendingCount = requests.filter((request) => request.status === "pending").length;
+  return (
+    <div className="admin-page">
+      <aside className="admin-sidebar">
+        <a className="admin-brand" href="/" aria-label="THB website home"><span>THB</span><small>HOTELS</small></a>
+        <nav className="admin-nav" aria-label="Admin navigation">
+          <a className="active" href="#requests"><i className="bi bi-calendar3" /><span>Booking requests</span></a>
+        </nav>
+        <div className="admin-profile">
+          <span className="admin-avatar">{session.user.email?.slice(0, 2).toUpperCase()}</span>
+          <div><strong>{session.user.email}</strong><small>Administrator</small></div>
+        </div>
+      </aside>
+      <main className="admin-main">
+        <header className="admin-header">
+          <div><p>THB GROUP OF HOTELS</p><h1>Booking requests</h1></div>
+          <div className="admin-header-actions">
+            <a className="admin-view-site" href="/">View website <i className="bi bi-arrow-up-right" /></a>
+            <button className="admin-view-site" type="button" onClick={signOut}>Sign out</button>
+          </div>
+        </header>
+        <div className="admin-content" id="requests">
+          <section className="admin-stat-grid" aria-label="Request summary">
+            <article className="admin-stat-card"><div className="admin-stat-icon blue"><i className="bi bi-calendar-check" /></div><div><p>Total requests</p><div className="admin-stat-value"><strong>{requests.length}</strong></div></div></article>
+            <article className="admin-stat-card"><div className="admin-stat-icon gold"><i className="bi bi-hourglass-split" /></div><div><p>Awaiting review</p><div className="admin-stat-value"><strong>{pendingCount}</strong></div></div></article>
+          </section>
+          <section className="admin-card bookings-card">
+            <div className="admin-card-heading">
+              <div><p>GUEST ENQUIRIES</p><h2>Recent booking requests</h2></div>
+              <button className="admin-text-button" type="button" onClick={() => window.location.reload()}>Refresh <i className="bi bi-arrow-clockwise" /></button>
+            </div>
+            {requestError && <p className="admin-message booking-error" role="alert">{requestError}</p>}
+            {notice && <p className="admin-message" role="status">{notice}</p>}
+            {renderRequests(requests)}
+            <p className="admin-disclaimer">Requests are not confirmed reservations. Check availability with the property before confirming.</p>
+          </section>
+        </div>
+      </main>
     </div>
   );
 }
@@ -378,6 +715,7 @@ function App() {
   );
   const hotelSlug = window.location.pathname.match(/^\/hotels\/([^/]+)\/?$/)?.[1];
   const restaurantSlug = window.location.pathname.match(/^\/restaurants\/([^/]+)\/?$/)?.[1];
+  const isAdmin = window.location.pathname.replace(/\/+$/, "") === "/admin";
 
   const changeSlide = (direction) => {
     setSlide((current) => (current + direction + heroSlides.length) % heroSlides.length);
@@ -399,6 +737,9 @@ function App() {
 
   const closeMenu = () => setMenuOpen(false);
 
+  if (isAdmin) {
+    return <AdminDashboard />;
+  }
   if (hotelSlug && hotelPages[hotelSlug]) {
     return <HotelDetailsPage hotel={hotelPages[hotelSlug]} />;
   }
